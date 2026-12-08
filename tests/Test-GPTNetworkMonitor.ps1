@@ -99,6 +99,66 @@ Check 'monitor distinguishes consecutive timeouts and recovery' {
     $a[0].type -eq 'failure_start' -and $b[0].type -eq 'consecutive_failure' -and $c[0].type -eq 'exit_change' -and
     $c[1].type -eq 'recovery' -and $c[1].observed_lower_seconds -eq 30 -and $c[1].observation_upper_seconds -eq 90 -and $s.consecutive -eq 0
 }
+$storage = Join-Path $Scratch ('storage-fixture-' + [Guid]::NewGuid().ToString('N'))
+$envBefore = @{}
+foreach ($key in 'GNM_LOG_DIR','GNM_TEMP_DIR','LOCALAPPDATA','TEMP','TMP') {
+    $envBefore[$key] = [Environment]::GetEnvironmentVariable($key,'Process')
+}
+$ordinary = @{id='default-run';temp=$null}
+$custom = @{id='custom-run';temp=$null}
+$created = $null
+$legacy = $null
+$appData = Join-Path $storage 'Local AppData'
+$temp = Join-Path $storage 'Windows Temp'
+$logsOverride = Join-Path $storage 'custom logs'
+$tempOverride = Join-Path $storage 'custom temp'
+$tempDefault = Join-Path $temp 'GPT-Network-Monitor'
+try {
+    $env:GNM_LOG_DIR = $null
+    $env:GNM_TEMP_DIR = $null
+    $env:LOCALAPPDATA = $appData
+    $env:TEMP = $temp
+    $env:TMP = Join-Path $storage 'unused TMP'
+
+    Check 'default log directory uses the LOCALAPPDATA Logs folder' {
+        (Resolve-LogDirectory) -ceq (Join-Path $appData 'GPT-Network-Monitor\Logs')
+    }
+    Check 'default temporary directory uses TEMP, keeps a run subdirectory and reuses it' {
+        $dir = Get-TempRoot $ordinary
+        $dir -ceq (Join-Path $tempDefault $ordinary.id) -and [IO.Directory]::Exists($dir) -and (Get-TempRoot $ordinary) -ceq $dir
+    }
+
+    $env:GNM_LOG_DIR = $logsOverride
+    $env:GNM_TEMP_DIR = $tempOverride
+    Check 'explicit log path takes precedence over the environment override' {
+        (Resolve-LogDirectory) -ceq $logsOverride -and (Resolve-LogDirectory $storage) -ceq $storage
+    }
+    Check 'configured temporary directory holds only the dedicated run subdirectory' {
+        $dir = Get-TempRoot $custom
+        $dir -ceq (Join-Path $tempOverride $custom.id) -and [IO.Directory]::Exists($dir) -and (Get-TempRoot $custom) -ceq $dir
+    }
+
+    $settings=@{log_directory=(Resolve-LogDirectory);label='storage fixture'}
+    $created=New-Run 'quick' $settings @{policy=@{};route_known=$false;tunnel_hints=@();default_interfaces=@()}
+    $legacy=Join-Path $logsOverride 'previous.jsonl'
+    $legacyLine='{"schema":"gnm-2","run_id":"previous","event":"start","data":{"mode":"quick","version":"2.0.0"}}'
+    [IO.File]::WriteAllText($legacy,$legacyLine)
+    Check 'custom log directory saves new runs and reads unchanged historical records' {
+        $history = Read-History (Resolve-LogDirectory)
+        [IO.Path]::GetDirectoryName($created.log) -ceq $logsOverride -and
+            $history.runs.Count -eq 2 -and [IO.File]::ReadAllText($legacy) -ceq $legacyLine
+    }
+} finally {
+    foreach ($key in $envBefore.Keys) {
+        [Environment]::SetEnvironmentVariable($key,$envBefore[$key],'Process')
+    }
+    foreach ($path in @($created.log,$legacy)) {
+        if ($path -and [IO.File]::Exists($path)) { [IO.File]::Delete($path) }
+    }
+    foreach ($path in @($ordinary.temp,$custom.temp,$tempDefault,$temp,$tempOverride,$logsOverride,$storage)) {
+        if ($path -and [IO.Directory]::Exists($path)) { [IO.Directory]::Delete($path,$false) }
+    }
+}
 Check 'missing history is usable' { (Read-History (Join-Path $Scratch 'does-not-exist')).runs.Count -eq 0 }
 $fixtureDir=Join-Path $Scratch ('fixture-' + [Guid]::NewGuid().ToString('N'))
 $null=[IO.Directory]::CreateDirectory($fixtureDir)

@@ -315,9 +315,12 @@ function Get-CurlCapabilities {
         proxy_used=($v -ge [version]'8.7.0'); connection_id=($v -ge [version]'8.2.0') }
 }
 
-function Default-LogDirectory {
-    if (Test-Path -LiteralPath 'D:\缓存文件夹' -PathType Container) { return 'D:\缓存文件夹\日志\GPT-Network-Monitor' }
-    Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'GPT-Network-Monitor\logs'
+function Resolve-LogDirectory([string]$Override) {
+    if (![string]::IsNullOrWhiteSpace($Override)) { return $Override }
+    if (![string]::IsNullOrWhiteSpace($env:GNM_LOG_DIR)) { return $env:GNM_LOG_DIR }
+    $root = $env:LOCALAPPDATA
+    if ([string]::IsNullOrWhiteSpace($root)) { $root = [Environment]::GetFolderPath('LocalApplicationData') }
+    Join-Path $root 'GPT-Network-Monitor\Logs'
 }
 
 function New-Run([string]$Mode, $Settings, $Snapshot) {
@@ -359,8 +362,12 @@ function Write-Event($Run, [string]$Kind, $Data) {
 
 function Get-TempRoot($Run) {
     if ($Run.temp) { return $Run.temp }
-    $base = if (Test-Path -LiteralPath 'D:\缓存文件夹' -PathType Container) { 'D:\缓存文件夹\临时\GPT-Network-Monitor' }
-            else { Join-Path ([IO.Path]::GetTempPath()) 'GPT-Network-Monitor' }
+    $base = $env:GNM_TEMP_DIR
+    if ([string]::IsNullOrWhiteSpace($base)) {
+        $root = $env:TEMP
+        if ([string]::IsNullOrWhiteSpace($root)) { $root = [IO.Path]::GetTempPath() }
+        $base = Join-Path $root 'GPT-Network-Monitor'
+    }
     $null = [IO.Directory]::CreateDirectory($base)
     $temp = Join-Path $base $Run.id
     if (Test-Path -LiteralPath $temp) { throw 'Temporary path already exists' }
@@ -1987,7 +1994,7 @@ function Show-MonitorFrame($Run, $Data) {
 
 if (!$Library) {
     $script:Curl=Get-CurlCapabilities
-    $directory=if ($LogDirectory) {$LogDirectory}else{Default-LogDirectory}
+    $directory=Resolve-LogDirectory $LogDirectory
     $settings=@{label=(Safe-Text $Label 60); manual=''; log_directory=$directory; connect_timeout=5; request_timeout=10
         count=6; duration=$DurationSeconds; interval=$IntervalSeconds; idle=$IdleSeconds; reuse_count=$(if($IdleSeconds){1}else{3}); expected=''}
     if ($script:Curl.available) {

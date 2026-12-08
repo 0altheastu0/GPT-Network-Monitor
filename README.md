@@ -44,9 +44,19 @@ GPT-Network-Monitor 是 Windows 10／11 的中文网络质量检测工具。双�
 
 每轮生成独立 `run_id` 的 JSONL，并在正常结束或按键取消后生成 CSV 和 Markdown 摘要。支持读旧 JSONL，遇到无效行会跳过并提示。比较先核对版本、目标、样本量、方法、连接类型、超时、环境和路径变化。不满足条件的比较明确标为非严格对照。
 
-本机若存在 `D:\缓存文件夹`，日志放在 `D:\缓存文件夹\日志\GPT-Network-Monitor`，必要的短期响应文件放在对应的 `临时` 目录。其他系统采用本机应用数据和临时目录。只清理由本进程创建的临时文件和空目录。
+| 用途 | Windows 默认位置 | 当前会话覆盖方式 |
+| --- | --- | --- |
+| 日志及历史读取 | `%LOCALAPPDATA%\GPT-Network-Monitor\Logs` | 环境变量 `GNM_LOG_DIR` |
+| 临时响应文件 | `%TEMP%\GPT-Network-Monitor` | 环境变量 `GNM_TEMP_DIR` |
 
-终端允许显示完整公网 IPv4。日志和汇总只使用掩码、本轮地址代号和最少的证据字段。工具不读取浏览器登录状态、不使用账号认证、拒绝含代理凭据的代理地址、不记录原始响应正文或 curl 原始报错。不会自动上传日志。
+启动前将环境变量设为可写的绝对目录。每轮在临时根目录下创建独立子目录，并清理本轮创建的临时文件。既有历史日志保留原位。要对比历史批次，可将 `GNM_LOG_DIR` 指向原日志目录，从该 PowerShell 窗口启动程序，然后选择 `[8] 历史日志与对比分析`。该设置也用于该会话的新日志。
+
+```powershell
+$env:GNM_LOG_DIR = Read-Host '输入原日志目录的绝对路径'
+.\GPT-Network-Monitor.cmd
+```
+
+终端允许显示完整公网 IPv4。日志和汇总只使用掩码、本轮地址代号和最少的证据字段。工具不读取浏览器登录状态、不使用账号认证、拒绝含代理凭据的代理地址、不记录原始响应正文或 curl 原始报错。不会自动上传日志。原始日志可能包含会话标签、精确时间与路由指纹，详情页面会显示本机日志路径。共享前可使用已脱敏的摘要和截图。
 
 探测采用小请求串行执行。响应读取保护限制单个探测的响应大小，没有累计测试流量停止线。计量字节为 curl 记录的请求、响应头和响应体，不含协议栈、DNS、代理链、VPN 和其他应用的全部链路开销。
 
@@ -94,15 +104,17 @@ GPT-Network-Monitor 是 Windows 10／11 的中文网络质量检测工具。双�
 
 ## 版本和许可证
 
-查看 [版本说明](./CHANGELOG.md)、[v2.0 重构及本机验收报告](./GPT-Network-Monitor-V2-REPORT.md)、[v2.1 面板与评估验收报告](./GPT-Network-Monitor-V2.1-REPORT.md) 和 [v2.1.1 冻结验收报告](./GPT-Network-Monitor-V2.1.1-REPORT.md)。
+查看 [版本说明](./CHANGELOG.md)、[v2.0 重构及本机验收报告](./GPT-Network-Monitor-V2-REPORT.md)、[v2.1 面板与评估验收报告](./GPT-Network-Monitor-V2.1-REPORT.md)、[v2.1.1 冻结验收报告](./GPT-Network-Monitor-V2.1.1-REPORT.md) 和 [隐私收尾验收报告](./GPT-Network-Monitor-PRIVACY-FINAL-REPORT.md)。
 
-维护者可在仓库根目录用 Windows PowerShell 5.1 重跑离线检查。将 `-Scratch` 指向已有且可写的临时目录，本机示例如下。检查只使用内存模拟和本机回环连接。
+维护者可在仓库根目录用 Windows PowerShell 5.1 重跑离线检查。将 `-Scratch` 指向已有且可写的临时目录，例如系统临时目录下的测试子目录。检查只使用内存模拟和本机回环连接。
 
 ```powershell
 $cmd = (Resolve-Path -LiteralPath '.\GPT-Network-Monitor.cmd').Path
+$scratch = Join-Path $env:TEMP 'GPT-Network-Monitor-Tests'
+New-Item -ItemType Directory -Force -Path $scratch | Out-Null
 foreach ($suite in 'Test-GPTNetworkMonitor', 'Test-GPTNetworkMonitorView') {
     $test = (Resolve-Path -LiteralPath ".\tests\$suite.ps1").Path
-    & ([scriptblock]::Create([IO.File]::ReadAllText($test))) -CmdPath $cmd -Scratch 'D:\缓存文件夹\临时'
+    & ([scriptblock]::Create([IO.File]::ReadAllText($test))) -CmdPath $cmd -Scratch $scratch
 }
 ```
 
