@@ -1,0 +1,298 @@
+{
+  "powershell": "5.1.26100.8115",
+  "curl": "8.18.0",
+  "proxy_unchanged": true,
+  "routes_unchanged": true,
+  "dns_unchanged": true,
+  "runs": [
+    {
+      "mode": "quick",
+      "panel_status": "PASS",
+      "valid_attempts": 6,
+      "request_failures": 0,
+      "timeouts": 0,
+      "risk_model": "GNM-RISK-1.1",
+      "overall_index": null,
+      "known_weight_pct": 51,
+      "cold_risk_index": null,
+      "http_results": {
+        "200": 4,
+        "204": 1,
+        "401": 1
+      },
+      "exit_consistency": [
+        "CONSISTENT"
+      ],
+      "measured_request_and_response_bytes": 20143,
+      "request_samples": [
+        {
+          "connection_mode": "cold",
+          "warmup": false,
+          "reuse": "new",
+          "http": 200,
+          "curl_exit": 0,
+          "outcome": "HTTP_OK",
+          "success": true,
+          "tls": "verified",
+          "total_ms": 1235.698
+        },
+        {
+          "connection_mode": "cold",
+          "warmup": false,
+          "reuse": "new",
+          "http": 200,
+          "curl_exit": 0,
+          "outcome": "HTTP_OK",
+          "success": true,
+          "tls": "verified",
+          "total_ms": 1265.076
+        },
+        {
+          "connection_mode": "cold",
+          "warmup": false,
+          "reuse": "new",
+          "http": 204,
+          "curl_exit": 0,
+          "outcome": "HTTP_OK",
+          "success": true,
+          "tls": "verified",
+          "total_ms": 1302.881
+        },
+        {
+          "connection_mode": "cold",
+          "warmup": false,
+          "reuse": "new",
+          "http": 200,
+          "curl_exit": 0,
+          "outcome": "HTTP_OK",
+          "success": true,
+          "tls": "verified",
+          "total_ms": 1544.594
+        },
+        {
+          "connection_mode": "cold",
+          "warmup": false,
+          "reuse": "new",
+          "http": 401,
+          "curl_exit": 0,
+          "outcome": "HTTP_401",
+          "success": true,
+          "tls": "verified",
+          "total_ms": 1321.981
+        },
+        {
+          "connection_mode": "cold",
+          "warmup": false,
+          "reuse": "new",
+          "http": 200,
+          "curl_exit": 0,
+          "outcome": "HTTP_OK",
+          "success": true,
+          "tls": "verified",
+          "total_ms": 1471.762
+        }
+      ],
+      "system_dns_ipv4": {
+        "result": "pass",
+        "count": 1
+      },
+      "official_status": {
+        "indicator": "none"
+      }
+    },
+    {
+      "mode": "reuse",
+      "panel_status": "PASS",
+      "valid_attempts": 6,
+      "request_failures": 0,
+      "timeouts": 0,
+      "risk_model": "GNM-RISK-1.1",
+      "overall_index": null,
+      "known_weight_pct": 73,
+      "cold_risk_index": 60,
+      "http_results": {
+        "204": 7
+      },
+      "exit_consistency": [],
+      "measured_request_and_response_bytes": 7205,
+      "request_samples": [
+        {
+          "connection_mode": "cold",
+          "warmup": false,
+          "reuse": "new",
+          "http": 204,
+          "curl_exit": 0,
+          "outcome": "HTTP_OK",
+          "success": true,
+          "tls": "verified",
+          "total_ms": 1252.214
+        },
+        {
+          "connection_mode": "cold",
+          "warmup": false,
+          "reuse": "new",
+          "http": 204,
+          "curl_exit": 0,
+          "outcome": "HTTP_OK",
+          "success": true,
+          "tls": "verified",
+          "total_ms": 1207.094
+        },
+        {
+          "connection_mode": "cold",
+          "warmup": false,
+          "reuse": "new",
+          "http": 204,
+          "curl_exit": 0,
+          "outcome": "HTTP_OK",
+          "success": true,
+          "tls": "verified",
+          "total_ms": 1246.251
+        },
+        {
+          "connection_mode": "warm",
+          "warmup": true,
+          "reuse": "new",
+          "http": 204,
+          "curl_exit": 0,
+          "outcome": "HTTP_OK",
+          "success": true,
+          "tls": "verified",
+          "total_ms": 1235.458
+        },
+        {
+          "connection_mode": "warm",
+          "warmup": false,
+          "reuse": "reused",
+          "http": 204,
+          "curl_exit": 0,
+          "outcome": "HTTP_OK",
+          "success": true,
+          "tls": "verified",
+          "total_ms": 262.513
+        },
+        {
+          "connection_mode": "warm",
+          "warmup": false,
+          "reuse": "reused",
+          "http": 204,
+          "curl_exit": 0,
+          "outcome": "HTTP_OK",
+          "success": true,
+          "tls": "verified",
+          "total_ms": 262.861
+        },
+        {
+          "connection_mode": "warm",
+          "warmup": false,
+          "reuse": "reused",
+          "http": 204,
+          "curl_exit": 0,
+          "outcome": "HTTP_OK",
+          "success": true,
+          "tls": "verified",
+          "total_ms": 263.381
+        }
+      ],
+      "reuse_summary": {
+        "confirmed_new": 3,
+        "confirmed_reused": 3,
+        "confirmed_reopened": 0,
+        "continuous_stream": "UNKNOWN"
+      }
+    },
+    {
+      "mode": "monitor",
+      "panel_status": "PASS",
+      "valid_attempts": 6,
+      "request_failures": 0,
+      "timeouts": 0,
+      "risk_model": "GNM-RISK-1.1",
+      "overall_index": null,
+      "known_weight_pct": 51,
+      "cold_risk_index": null,
+      "http_results": {
+        "200": 4,
+        "204": 2
+      },
+      "exit_consistency": [
+        "CONSISTENT",
+        "CONSISTENT"
+      ],
+      "measured_request_and_response_bytes": 3554,
+      "request_samples": [
+        {
+          "connection_mode": "cold",
+          "warmup": false,
+          "reuse": "new",
+          "http": 200,
+          "curl_exit": 0,
+          "outcome": "HTTP_OK",
+          "success": true,
+          "tls": "verified",
+          "total_ms": 1320.613
+        },
+        {
+          "connection_mode": "cold",
+          "warmup": false,
+          "reuse": "new",
+          "http": 200,
+          "curl_exit": 0,
+          "outcome": "HTTP_OK",
+          "success": true,
+          "tls": "verified",
+          "total_ms": 1254.332
+        },
+        {
+          "connection_mode": "cold",
+          "warmup": false,
+          "reuse": "new",
+          "http": 204,
+          "curl_exit": 0,
+          "outcome": "HTTP_OK",
+          "success": true,
+          "tls": "verified",
+          "total_ms": 1244.424
+        },
+        {
+          "connection_mode": "cold",
+          "warmup": false,
+          "reuse": "new",
+          "http": 200,
+          "curl_exit": 0,
+          "outcome": "HTTP_OK",
+          "success": true,
+          "tls": "verified",
+          "total_ms": 1227.826
+        },
+        {
+          "connection_mode": "cold",
+          "warmup": false,
+          "reuse": "new",
+          "http": 200,
+          "curl_exit": 0,
+          "outcome": "HTTP_OK",
+          "success": true,
+          "tls": "verified",
+          "total_ms": 1242.742
+        },
+        {
+          "connection_mode": "cold",
+          "warmup": false,
+          "reuse": "new",
+          "http": 204,
+          "curl_exit": 0,
+          "outcome": "HTTP_OK",
+          "success": true,
+          "tls": "verified",
+          "total_ms": 1275.773
+        }
+      ],
+      "monitor_summary": {
+        "rounds": 2,
+        "observed_seconds": 25.015,
+        "exit_changes": 0
+      }
+    }
+  ]
+}

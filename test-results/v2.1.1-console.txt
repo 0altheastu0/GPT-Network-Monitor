@@ -1,0 +1,7 @@
+PASS CMD launcher opened the v2.1.1 menu and exited using 0.
+PASS Windows PowerShell 5.1 processed actual stdin actions D, A, D, R, 0 using a probe stub.
+PASS Windows pseudoconsole reused the same cursor region for two frames.
+PASS forced plain mode rendered one fallback line.
+PASS no-color and narrow layouts at 24, 52, 84 and 100 columns in the offline panel suite.
+PASS launcher, probe dispatch, routes, TLS, curl timing, statistics and journal core byte comparison after excluding presentation color and version literals.
+PASS Windows PowerShell 5.1 virtual terminal emitted the orange accent for an elevated (70%) risk badge.

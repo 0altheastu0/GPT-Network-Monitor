@@ -1,0 +1,37 @@
+PASS normal quick panel shows textual PASS and actual endpoint classes
+PASS partial success is WARN and failed connectivity is FAIL
+PASS unavailable DNS does not manufacture zero DNS answers
+PASS inconsistent exits are visible without flagging the network offline
+PASS empty evidence uses UNKNOWN and SKIP and no 0/0
+PASS all thirteen scenarios exist and unsupported applications stay unknown
+PASS panel and assessment log redact the same address using existing masking
+PASS high cold delay increases evidence-based risk and changes scenario recommendation
+PASS repeated timeouts raise risk by measured sample ratio
+PASS exit changes affect the exit dimension and path changes affect the path dimension
+PASS fast reuse after slow cold starts does not imply proven continuous connections
+PASS missing evidence is not included as zero weight or treated as probability
+PASS unverified risk dimensions serialize as JSON null rather than zero or empty objects
+PASS five risk bands include each exact boundary and UNKNOWN
+PASS percentage presentation uses increments of five
+PASS Chinese columns and long targets fit multiple widths without splitting a supplementary character
+PASS no-color rendering keeps status words and avoids ANSI control sequences
+PASS unsupported monitor cursor uses one line and holds fallback
+PASS monitor panel exposes success P50 P95 elapsed and bounded recent events
+PASS all slow requests remain successful while cold performance is WARN
+PASS cold latency warns independently for a slow P95 tail
+PASS unbuilt connections remain in cold attempt denominators without changing timing scope
+PASS seven passing requests reproduce the former 15/70 case without a composite score
+PASS weighted low baseline cannot hide an elevated cold risk
+PASS timeout and TLS errors are each assigned once in risk scoring
+PASS API 401 and continuous traffic evidence stay scoped
+PASS a failed confirmed reuse stays in the reuse denominator
+PASS swinging latency produces a targeted suggestion even when requests pass
+PASS risk whitelist reports absent windows separately from observed failures
+PASS order, neutral data and orange versus red are consistent across widths
+PASS details include formula and scoring coverage without running another probe
+PASS D and A do not run any probe; R starts once; 0 returns
+不同条件
+PASS historical panel refresh and detail operate only on saved measurements
+PASS first error remains visible even when a later sample succeeds
+PASS a cancelled run saves transfer, diagnostic rules and final state
+PASS 35 v2.1.1 view checks; no external requests.

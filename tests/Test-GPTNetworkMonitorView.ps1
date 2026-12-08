@@ -96,13 +96,15 @@ Check 'empty evidence uses UNKNOWN and SKIP and no 0/0' {
     $flat=(@(Get-PanelLines $empty).text -join "`n")
     $empty.status -eq 'UNKNOWN' -and $flat -match '\[SKIP\]' -and $flat -notmatch '0/0|0\.0 ms'
 }
-Check 'all twelve scenarios exist and unsupported applications stay unknown' {
-    $normal.scenarios.Count -eq 12 -and @($normal.scenarios | Where-Object { $_.name -in @('在线游戏','实时语音和视频通信','高并发网络业务','大文件上传及下载','Codex 长时间任务及流式传输') -and $_.grade -eq 'UNKNOWN' }).Count -eq 5
+Check 'all thirteen scenarios exist and unsupported applications stay unknown' {
+    $normal.scenarios.Count -eq 13 -and @($normal.scenarios | Where-Object { $_.name -in @('在线游戏','实时语音和视频通信','高并发网络业务','大文件上传及下载','Codex 长时间任务及流式传输') -and $_.grade -eq 'UNKNOWN' }).Count -eq 5
 }
-Check 'panel assessment log masks addresses shown in local UI' {
-    ($normal.assessment -join ' ') -match '192\.0\.2\.12' -and
-        ((Mask-ViewEvidence $normal.assessment) -join ' ') -notmatch '192\.0\.2\.12' -and
-        ((Mask-ViewEvidence $normal.assessment) -join ' ') -match '192\.0\.2\.x'
+Check 'panel and assessment log redact the same address using existing masking' {
+    $local=@($normal.core.text)
+    ($local -join ' ') -match '192\.0\.2\.12' -and
+        ((Mask-ViewEvidence $local) -join ' ') -notmatch '192\.0\.2\.12' -and
+        ((Mask-ViewEvidence $local) -join ' ') -match '192\.0\.2\.x' -and
+        ($normal.assessment -join ' ') -notmatch '192\.0\.2\.12'
 }
 Check 'high cold delay increases evidence-based risk and changes scenario recommendation' {
     (Find-Risk $slow 'cold').index -gt (Find-Risk $stable 'cold').index -and $slow.risk.index -gt $stable.risk.index -and
@@ -115,7 +117,8 @@ Check 'exit changes affect the exit dimension and path changes affect the path d
     (Find-Risk $shift 'exit').index -eq 55 -and (Find-Risk $routeShift 'path').index -eq 55 -and (Find-Risk $routeShift 'cold').band -eq 'UNKNOWN'
 }
 Check 'fast reuse after slow cold starts does not imply proven continuous connections' {
-    (Find-Scenario $reused '长连接及连接复用业务').grade -eq '强烈推荐' -and (Find-Scenario $reused '高频短连接业务').grade -eq '不推荐' -and
+    (Find-Scenario $reused 'HTTPS 连接复用业务').grade -eq '强烈推荐' -and (Find-Scenario $reused '高频短连接业务').grade -eq '不推荐' -and
+    (Find-Scenario $reused '持续长连接业务').grade -eq 'UNKNOWN' -and
     (Find-Risk $reused 'long').band -eq 'UNKNOWN' -and (@($reused.advice | Where-Object {$_ -like '*复用*'}).Count -gt 0)
 }
 Check 'missing evidence is not included as zero weight or treated as probability' {
@@ -168,6 +171,104 @@ Check 'monitor panel exposes success P50 P95 elapsed and bounded recent events' 
     $l=@(Get-LiveViewLines $fixture $round)
     $joined=$l.text -join ' '
     @($l | Where-Object text -like '*记录首次异常*').Count -eq 4 -and $joined -match 'P50' -and $joined -match 'P95' -and $joined -match '31.0 / 600'
+}
+Check 'all slow requests remain successful while cold performance is WARN' {
+    $cold=@($slow.latencies | Where-Object name -eq '冷连接连通性')[0]
+    $slow.status -eq 'PASS' -and $cold.state -eq 'PASS' -and $cold.successful -eq 20 -and $cold.requests -eq 20 -and
+        @($slow.results | Where-Object text -like '[[]WARN] 冷连接性能*').Count -eq 1 -and $slow.risk.observed_request_failures -eq 0
+}
+Check 'cold latency warns independently for a slow P95 tail' {
+    $run=New-Fixture 'latency' 6 240
+    $run.rows[5].total_ms=1500
+    $m=New-ViewModel $run
+    $m.latencies[0].state -eq 'PASS' -and @($m.results | Where-Object text -like '[[]WARN] 冷连接性能*').Count -eq 1
+}
+Check 'unbuilt connections remain in cold attempt denominators without changing timing scope' {
+    $run=New-Fixture 'latency' 5 240
+    $bad=Fake-Transfer $run.rows[0].target 0 'cold' 'TCP'
+    $bad.new_connections=0
+    $run.rows.Add($bad)
+    $m=New-ViewModel $run
+    $m.latencies[0].state -eq 'WARN' -and $m.latencies[0].successful -eq 5 -and $m.latencies[0].requests -eq 6 -and
+        (Find-Risk $m 'cold').samples -eq 5 -and $m.risk.observed_request_failures -eq 1
+}
+Check 'seven passing requests reproduce the former 15/70 case without a composite score' {
+    $run=New-Fixture 'latency' 3 0
+    $run.rows[0].total_ms=1402.827
+    $run.rows[1].total_ms=1404.675
+    $run.rows[2].total_ms=1446.191
+    $run.rows.Add((Fake-Transfer 'api.openai.com/v1/models' 1252.391 'cold' 'HTTP_401'))
+    $run.rows.Add((Fake-Transfer 'status.openai.com/api/v2/summary.json' 1501.870))
+    $run.rows.Add((Fake-Transfer $run.rows[0].target 483.135 'warm'))
+    $run.rows.Add((Fake-Transfer $run.rows[0].target 425.742 'warm'))
+    $m=New-ViewModel $run
+    $d=Find-Risk $m 'cold'
+    $old=View-Index ($d.raw_index * $d.weight / $m.risk.known_weight)
+    $m.risk.total_attempts -eq 7 -and $d.index -eq 70 -and $old -eq 15 -and
+        $m.risk.known_weight -eq 63 -and $null -eq $m.risk.index -and $m.risk.included.Count -eq 0 -and
+        (@(Get-PanelLines $m).text -join ' ') -match '观测请求失败 0/7 \(0%\)'
+}
+Check 'weighted low baseline cannot hide an elevated cold risk' {
+    $run=New-Fixture 'monitor' 20 1400
+    $m=New-ViewModel $run
+    $d=Find-Risk $m 'cold'
+    $drivers=@(Get-PanelLines $m | Where-Object state -eq 'RISK_ELEVATED')
+    $d.band -eq '较高风险' -and $m.risk.weighted_mean -le 20 -and $m.risk.peak_floor -eq ($d.raw_index/2) -and
+        $m.risk.index -eq (View-Index $m.risk.peak_floor) -and $m.risk.index -lt $d.index -and
+        $drivers.Count -eq 1 -and $drivers[0].text -like '*冷连接性能*' -and $drivers[0].accent -like '*较高风险*'
+}
+Check 'timeout and TLS errors are each assigned once in risk scoring' {
+    $run=New-Fixture 'latency' 12 240
+    $run.rows.Add((Fake-Transfer $run.rows[0].target 0 'cold' 'TLS_CERTIFICATE'))
+    $m=New-ViewModel $run
+    $timeout.risk.observed_transport_failures -eq $timeout.risk.observed_timeouts -and
+        (Find-Risk $timeout 'connection').index -eq 0 -and (Find-Risk $timeout 'timeout').index -eq 100 -and
+        (Find-Risk $m 'connection').index -eq 0 -and (Find-Risk $m 'tls').index -gt 0 -and
+        $m.risk.observed_transport_failures -eq 1 -and $m.advice[0] -like '*证书*'
+}
+Check 'API 401 and continuous traffic evidence stay scoped' {
+    $api=Find-Scenario $normal 'OpenAI API 调用'
+    $text=@(Get-PanelLines $normal).text -join ' '
+    $api.grade -eq 'UNKNOWN' -and $api.basis -like '*认证后请求未执行*' -and $text -match '\[UNKNOWN\] OpenAI API 调用.*HTTP 401' -and
+        (Find-Scenario $reused 'Codex 长时间任务及流式传输').grade -eq 'UNKNOWN' -and $reused.risk.unverified -contains '长连接中断'
+}
+Check 'a failed confirmed reuse stays in the reuse denominator' {
+    $run=New-Fixture 'reuse' 6 230
+    $run.rows.Add((Fake-Transfer $run.rows[0].target 0 'warm' 'TIMEOUT'))
+    $m=New-ViewModel $run
+    $m.latencies[1].requests -eq 5 -and $m.latencies[1].successful -eq 4 -and $m.latencies[1].state -eq 'WARN' -and
+        (Find-Scenario $m 'HTTPS 连接复用业务').grade -eq '谨慎推荐'
+}
+Check 'swinging latency produces a targeted suggestion even when requests pass' {
+    $run=New-Fixture 'latency' 12 240
+    for($i=1;$i -lt $run.rows.Count;$i+=2) { $run.rows[$i].total_ms=850 }
+    $m=New-ViewModel $run
+    $m.status -eq 'PASS' -and (Find-Risk $m 'variation').index -eq 100 -and $m.advice[0] -like '*耗时波动*'
+}
+Check 'risk whitelist reports absent windows separately from observed failures' {
+    $r=$stable.risk
+    $r.index -eq 0 -and $r.unverified -contains '长连接中断' -and $r.included -notcontains 'long' -and
+        $r.included -contains 'cold' -and $r.forecast -eq 'UNKNOWN' -and $r.total_attempts -eq 20 -and
+        $r.scope -match '轻量请求'
+}
+Check 'order, neutral data and orange versus red are consistent across widths' {
+    $ok=$true
+    foreach($width in 24,52,84,100){
+        $lines=@(Get-PanelLines $normal $width)
+        $tags=@($lines | Where-Object text -match '^(STATUS|ASSESSMENT|SCENARIOS|RISK|ADVICE) ' | ForEach-Object { $_.text.Split(' ')[0] })
+        if (($tags -join ',') -ne 'STATUS,ASSESSMENT,SCENARIOS,RISK,ADVICE' -or $lines[-1].text -notlike '[[]D]*') { $ok=$false }
+        foreach($line in $lines) { if (@(Split-ViewText $line.text $width | Where-Object {(View-TextWidth $_) -gt $width}).Count) { $ok=$false } }
+    }
+    $sample=View-StateLine 'HTTPS' 'PASS' 'HTTP 204'
+    $ok -and $sample.accent -eq '[PASS]' -and (View-Line 'P95 2100.0 ms').accent -eq '' -and
+        (View-Color 'RISK_ELEVATED') -eq 'DarkYellow' -and (View-Color 'FAIL') -eq 'Red' -and
+        (View-RiskLine '测试' 85 '高风险' '一般').state -eq 'FAIL'
+}
+Check 'details include formula and scoring coverage without running another probe' {
+    $view=@{model=$stable;id='fixture';log='test.jsonl';notes=@();rows=@()}
+    $line=@(Show-ViewDetails $view 6>&1) -join ' '
+    $line -match 'GNM-RISK-1.1' -and $line -match '纳入维度.*connection' -and $line -match '已知加权均值' -and
+        $line -match '峰值保护下限' -and $line -match '至少 10 次有效请求' -and $line -match '未来故障概率 UNKNOWN'
 }
 Check 'D and A do not run any probe; R starts once; 0 returns' {
     $script:requests=0; $script:details=0; $script:summary_views=0
@@ -223,7 +324,7 @@ $json=@{screens=@(
     @{name='exit-different';lines=@(Get-PanelLines $divergent)},
     @{name='monitor';lines=@(Get-LiveViewLines (New-Fixture 'monitor' 20) @{round=20;elapsed_after_seconds=600;consecutive_failures=0})})}
 foreach($screen in $json.screens) {
-    $screen.lines=@(foreach($line in $screen.lines){foreach($part in @(Split-ViewText $line.text 100)){ View-Line $part $line.state }})
+    $screen.lines=@(foreach($line in $screen.lines){foreach($part in @(Split-ViewText $line.text 100)){ View-Line $part $line.state $line.accent }})
 }
-[IO.File]::WriteAllText((Join-Path $Scratch 'gnm-v21-fixtures.json'),(ConvertTo-Json -InputObject $json -Depth 6),$utf8)
-Write-Host "PASS $passed v2.1 view checks; no external requests."
+[IO.File]::WriteAllText((Join-Path $Scratch 'gnm-v211-fixtures.json'),(ConvertTo-Json -InputObject $json -Depth 6),$utf8)
+Write-Host "PASS $passed v2.1.1 view checks; no external requests."

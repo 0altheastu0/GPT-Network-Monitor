@@ -16,7 +16,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$script:Version = '2.1.0'
+$script:Version = '2.1.1'
 $script:Schema = 'gnm-2'
 $script:Bench = 'https://cp.cloudflare.com/generate_204'
 $script:Chat = 'https://chatgpt.com/'
@@ -31,14 +31,14 @@ $script:Utf8 = New-Object System.Text.UTF8Encoding($false)
 $script:Invariant = [Globalization.CultureInfo]::InvariantCulture
 $script:MonitorStarted = $false
 
-function Say([string]$Message, [string]$Color = 'Cyan') {
+function Say([string]$Message, [string]$Color = 'Gray') {
     if ($null -ne $script:ViewCapture) {
         $state = switch($Color) {'Red'{'FAIL'}; 'Yellow'{'WARN'}; 'Green'{'PASS'}; 'Gray'{'UNKNOWN'}; default{'INFO'}}
         $script:ViewCapture.Add((View-Line $Message $state))
         if ($script:ViewCapture.Count -gt 120) { $script:ViewCapture.RemoveAt(0) }
         return
     }
-    if (Use-ViewColor) { Write-Host $Message -ForegroundColor $Color } else { Write-Host $Message }
+    if ((Use-ViewColor) -and $Color -in @('Red','Yellow','Green')) { Write-Host $Message -ForegroundColor $Color } else { Write-Host $Message }
 }
 
 function Stamp { [DateTimeOffset]::UtcNow.ToString('o') }
@@ -1256,9 +1256,9 @@ function Show-Menu($Settings) {
 }
 
 # Presentation and local evidence model. No network calls in this module.
-$script:RiskVersion = 'GNM-RISK-1.0'
+$script:RiskVersion = 'GNM-RISK-1.1'
 $script:RiskWeights = [ordered]@{ connection=24; timeout=15; cold=12; variation=10; tls=12; long=10; exit=8; path=9 }
-$script:RiskNames = @{ connection='网络连接失败'; timeout='请求超时'; cold='冷连接性能'; variation='延迟变化'; tls='TLS 连接异常'; long='长连接中断'; exit='公网出口变化'; path='网络路径变化' }
+$script:RiskNames = @{ connection='其他连接层失败'; timeout='请求超时'; cold='冷连接性能'; variation='延迟变化'; tls='TLS 连接异常'; long='长连接中断'; exit='公网出口变化'; path='网络路径变化' }
 $script:TransportFailures = @('PROXY_DNS','DNS','PROXY_TCP','TCP','PROXY_TUNNEL','TLS','TLS_CERTIFICATE','TIMEOUT','PEER_CLOSED_NO_RESPONSE','CONNECTION_IO')
 $script:ViewCapture = $null
 $script:LastView = $null
@@ -1370,8 +1370,9 @@ function View-Facts($Run) {
     $api = @($all | Where-Object target -eq $apiId)
     $sampleTarget = if ($bench.Count) { $bench } elseif ($chat.Count) { $chat } else { @() }
     $cold = @($sampleTarget | Where-Object { !$_.warmup -and $_.connection_mode -eq 'cold' -and $_.new_connections -gt 0 })
+    $coldAttempts = @(View-Attempts @($sampleTarget | Where-Object connection_mode -eq 'cold'))
     $warm = @($sampleTarget | Where-Object { !$_.warmup -and $_.connection_mode -eq 'warm' -and $_.reuse -in @('reused','new') })
-    $reuse = @($warm | Where-Object { $_.reuse -eq 'reused' -and $_.success })
+    $reuse = @(View-Attempts @($warm | Where-Object reuse -eq 'reused'))
     $exitEvents = @(View-Event $Run 'exit_ipv4')
     $actions = @(View-Event $Run 'monitor_event')
     $rounds = @(View-Event $Run 'monitor_round')
@@ -1390,11 +1391,13 @@ function View-Facts($Run) {
     $paths = @($attempts | ForEach-Object path | Sort-Object -Unique)
     $coldComparables = @($cold | Where-Object success | ForEach-Object { "$($_.target)|$($_.path)|$($_.path_source)|$($_.method)" } | Sort-Object -Unique)
     $mixed = ($Run.path_change -gt 0 -or $coldComparables.Count -gt 1)
+    $reuseComparables = @($reuse | ForEach-Object { "$($_.target)|$($_.path)|$($_.path_source)|$($_.method)" } | Sort-Object -Unique)
+    $reuseMixed = ($Run.path_change -gt 0 -or $reuseComparables.Count -gt 1)
     [pscustomobject]@{all=$all; attempts=$attempts; sample_target=$sampleTarget; bench=$bench; chat=$chat; api=$api
-        cold=$cold; warm=$warm; reused=$reuse; cold_stats=(Get-Statistics $cold); reused_stats=(Get-Statistics $reuse)
+        cold=$cold; warm=$warm; reused=$reuse; cold_attempts=(Get-Statistics $coldAttempts); cold_stats=(Get-Statistics $cold); reused_stats=(Get-Statistics $reuse)
         target_stats=(Get-Statistics $sampleTarget); good_tls=$goodTLS; bad_tls=$badTLS; failed=$failedTransport; timeouts=$timeout
         exit_data=$summaryExit; exits=$exitEvents; actions=$actions; rounds=$rounds; latest_round=$latestRound; path_events=$networkEvents
-        path_label=if ($sourceNames.Count) {$sourceNames -join '／'} else {'UNKNOWN'}; paths=$paths; mixed=$mixed
+        path_label=if ($sourceNames.Count) {$sourceNames -join '／'} else {'UNKNOWN'}; paths=$paths; mixed=$mixed; reuse_mixed=$reuseMixed
         dns=if ($dns.Count) {$dns[0].data}; service=if ($service.Count) {$service[0].data}; elapsed=(View-Elapsed $Run) }
 }
 
@@ -1408,10 +1411,12 @@ function View-Risk($Facts) {
     $time = [double]$Facts.elapsed
     $ratio = if ($valid) { $Facts.failed.Count / [double]$valid }
     $timeRatio = if ($valid) { $Facts.timeouts.Count / [double]$valid }
+    $requestFailures = @($Facts.attempts | Where-Object { !$_.success }).Count
+    $otherFailures = $Facts.failed.Count - $Facts.timeouts.Count - $Facts.bad_tls.Count
     $tlsN = $Facts.good_tls.Count + $Facts.bad_tls.Count
     $scores = @(
-        View-Dimension 'connection' $(if ($valid -ge 3) { View-Scale $ratio 0 0.35 }) $valid $time `
-            "$($Facts.failed.Count)/$valid 次传输出现连接层错误" '至少 3 次；失败比 ÷ 35%，封顶 100；HTTP 响应码不计连接层失败'
+        View-Dimension 'connection' $(if ($valid -ge 3) { View-Scale ($otherFailures / [double]$valid) 0 0.35 }) $valid $time `
+            "$otherFailures/$valid 次出现其他连接层错误" '至少 3 次；排除超时与 TLS 异常后，其他连接层失败比 ÷ 35%，封顶 100；HTTP 响应码独立统计'
         View-Dimension 'timeout' $(if ($valid -ge 3) { View-Scale $timeRatio 0 0.20 }) $valid $time `
             "$($Facts.timeouts.Count)/$valid 次传输超时" '至少 3 次；超时比 ÷ 20%，封顶 100'
     )
@@ -1427,7 +1432,7 @@ function View-Risk($Facts) {
     for ($i=1; $i -lt $series.Count; $i++) {
         $a=$series[$i-1]; $b=$series[$i]
         if ($a.success -and $b.success -and $a.target -eq $b.target -and $a.path -eq $b.path -and
-            $a.path_source -eq $b.path_source -and $a.connection_mode -eq $b.connection_mode -and
+            $a.path_source -eq $b.path_source -and $a.method -eq $b.method -and $a.connection_mode -eq $b.connection_mode -and
             $a.reuse -eq $b.reuse -and $null -ne $a.total_ms -and $null -ne $b.total_ms) {
             $changes += [Math]::Abs($a.total_ms - $b.total_ms)
         }
@@ -1452,19 +1457,29 @@ function View-Risk($Facts) {
     $known = @($scores | Where-Object { $null -ne $_.raw_index })
     $coverage = [double](($known | Measure-Object weight -Sum).Sum)
     $total = $null
-    if ($coverage -ge 55 -and $known.Count -ge 3 -and $valid -ge 3 -and
-        @($known | Where-Object key -eq 'connection').Count -and @($known | Where-Object key -eq 'timeout').Count) {
-        $total = View-Index (($known | ForEach-Object { $_.weight * $_.raw_index } | Measure-Object -Sum).Sum / $coverage)
+    $mean = $null
+    $floor = $null
+    $included = @()
+    if ($valid -ge 10 -and $coverage -ge 55 -and $known.Count -ge 3) {
+        $mean = ($known | ForEach-Object { $_.weight * $_.raw_index } | Measure-Object -Sum).Sum / $coverage
+        $floor = 0.5 * ($known | Measure-Object raw_index -Maximum).Maximum
+        $total = View-Index ([Math]::Max($mean,$floor))
+        $included = @($known | ForEach-Object key)
     }
     [pscustomobject]@{version=$script:RiskVersion; dimensions=$scores; index=$total; band=(View-RiskBand $total)
         evidence=$(if ($null -eq $total) {'不足'} else { View-Evidence $valid $time ($coverage / 100) }); known_weight=$coverage
-        total_attempts=$valid; observed_transport_failures=$Facts.failed.Count; observed_timeouts=$Facts.timeouts.Count
+        scope='本轮轻量请求与已观察路径'; included=$included
+        unverified=@($scores | Where-Object { $null -eq $_.raw_index } | ForEach-Object name)
+        weighted_mean=$mean; peak_floor=$floor
+        total_attempts=$valid; observed_request_failures=$requestFailures; observed_transport_failures=$Facts.failed.Count
+        observed_timeouts=$Facts.timeouts.Count; observed_request_failure_pct=$(if($valid){[Math]::Round(100*$requestFailures/$valid,2)})
         observed_failure_pct=$(if($null -ne $ratio){[Math]::Round($ratio*100,2)}); observed_timeout_pct=$(if($null -ne $timeRatio){[Math]::Round($timeRatio*100,2)})
-        elapsed_seconds=[Math]::Round($time,1); basis='连接失败与超时必须已知；至少 3 个维度且原权重覆盖 ≥55%；按已知权重重新归一化；指数以 5% 刻度显示' }
+        elapsed_seconds=[Math]::Round($time,1); forecast='UNKNOWN'
+        basis='至少 10 次有效请求、3 个已知维度及 55% 原权重。已知分按权重归一化，与最高分的 50% 取较大值，按 5% 取整。缺失分排除。阈值为轻量 HTTPS 的本工具经验值。' }
 }
 
-function View-Scenario([string]$Name, [string]$Grade, [string]$Basis) {
-    [pscustomobject]@{name=$Name; grade=$Grade; basis=$Basis}
+function View-Scenario([string]$Name, [string]$Grade, [string]$Basis, [string]$PreviewNote='') {
+    [pscustomobject]@{name=$Name; grade=$Grade; basis=$Basis; preview_note=$PreviewNote}
 }
 
 function View-Scenarios($Facts) {
@@ -1477,26 +1492,34 @@ function View-Scenarios($Facts) {
     $browse = if (!$bench.count) {'UNKNOWN'} elseif (!$bench.good) {'不推荐'} elseif ($repeatFault -or
         $bench.state -ne 'PASS' -or ($cold.n -ge 3 -and $cold.median -gt 1500)) {'谨慎推荐'}
         elseif ($cold.n -ge 5 -and !$Facts.mixed -and $cold.median -le 750) {'强烈推荐'} else {'推荐'}
-    $chatDaily = if (!$chat.count) {'UNKNOWN'} elseif ($chat.state -eq 'FAIL') {'不推荐'} elseif ($chat.state -eq 'WARN' -or $repeatFault) {'谨慎推荐'} else {'推荐'}
+    $chatDaily = if (!$chat.count) {'UNKNOWN'} elseif ($chat.state -eq 'FAIL') {'不推荐'}
+                 elseif ($chat.count -lt 2 -or $chat.state -eq 'WARN' -or $repeatFault) {'谨慎推荐'} else {'推荐'}
     $longChat = if ($chat.state -eq 'FAIL' -or $repeatFault) {'不推荐'} else {'UNKNOWN'}
-    $apiGrade = if (!$api.count) {'UNKNOWN'} elseif ($api.state -eq 'FAIL') {'不推荐'} else {'谨慎推荐'}
-    $burst = if ($cold.n -lt 5 -or $Facts.mixed) {'UNKNOWN'} elseif ($cold.p95 -ge 1500 -or $repeatFault) {'不推荐'}
-             elseif ($cold.p95 -gt 650) {'谨慎推荐'} else {'推荐'}
-    $reusedGrade = if ($warm.n -ge 3 -and $warm.p95 -le 350 -and !$Facts.mixed -and !$repeatFault) {'强烈推荐'}
-                   elseif ($warm.n -ge 2 -and $warm.p95 -le 700 -and !$repeatFault) {'推荐'}
-                   elseif ($Facts.warm.Count -ge 2 -or $warm.n) {'谨慎推荐'} else {'UNKNOWN'}
-    $monitorFault = @($Facts.actions | Where-Object { $_.data.type -eq 'failure_start' }).Count
+    $apiGrade = if ($api.state -eq 'FAIL') {'不推荐'} else {'UNKNOWN'}
+    $apiNote = if ($api.text -like '*HTTP 401*可达*') {'HTTP 401，可达；认证调用待验'} elseif ($api.count -and $api.state -ne 'FAIL') {'认证调用待验'} else {''}
+    $coldSuccess = $Facts.cold_attempts.success_pct
+    $burst = if ($cold.n -lt 5 -or $Facts.mixed) {'UNKNOWN'}
+             elseif ($cold.p95 -ge 1500 -or $repeatFault -or $coldSuccess -lt 90) {'不推荐'}
+             elseif ($cold.p95 -gt 650 -or $coldSuccess -lt 100) {'谨慎推荐'} else {'推荐'}
+    $reusePassed = $Facts.reused_stats.success_pct -eq 100 -and !$Facts.reuse_mixed -and !$repeatFault
+    $reusedGrade = if (!$Facts.warm.Count -or $Facts.reuse_mixed) {'UNKNOWN'}
+                   elseif ($Facts.reused_stats.requests -and !$warm.n) {'不推荐'}
+                   elseif ($reusePassed -and $warm.n -ge 3 -and $warm.p95 -le 350) {'强烈推荐'}
+                   elseif ($reusePassed -and $warm.n -ge 2 -and $warm.p95 -le 700) {'推荐'}
+                   elseif ($warm.n -or $repeatFault) {'谨慎推荐'} else {'UNKNOWN'}
+    $monitorFault = @($Facts.actions | Where-Object { $_.data.type -in @('failure_start','exit_change') }).Count
     $unattended = if ($Facts.elapsed -lt 3600 -or $Facts.rounds.Count -lt 30) {'UNKNOWN'}
                   elseif ($repeatFault) {'不推荐'}
                   elseif ($Facts.path_events.Count -or $monitorFault) {'谨慎推荐'} else {'推荐'}
 
-    View-Scenario '日常网页浏览' $browse "轻量通用 HTTPS $($bench.good)/$($bench.count)，冷 P50 $(View-Ms $cold.median)"
+    View-Scenario '日常网页浏览' $browse "通用 HTTPS $($bench.text)；冷 P50 $(View-Ms $cold.median)"
     View-Scenario 'ChatGPT 日常交互' $chatDaily "ChatGPT 网页检测 $($chat.text)，账号与生成未测试"
+    View-Scenario 'OpenAI API 调用' $apiGrade "API 检测 $($api.text)；认证后请求未执行" $apiNote
+    View-Scenario 'HTTPS 连接复用业务' $reusedGrade "实际复用成功 $($warm.n) 次，P95 $(View-Ms $warm.p95)"
+    View-Scenario '高频短连接业务' $burst "至少 5 个可比成功冷请求；P95 $(View-Ms $cold.p95)，成功率 $(View-Pct $coldSuccess)；限低负载"
+    View-Scenario '持续长连接业务' 'UNKNOWN' '持续长连接需要独立观测。' $(if($warm.n){'待持续连接验证'})
     View-Scenario 'ChatGPT 长时间对话' $longChat '需持续会话或流式验证；已有连续故障可作为负面证据'
-    View-Scenario 'OpenAI API 请求' $apiGrade "API 检测 $($api.text)；认证后请求未执行"
     View-Scenario 'Codex 长时间任务及流式传输' 'UNKNOWN' '未执行持续流式传输验证'
-    View-Scenario '高频短连接业务' $burst "同目标冷请求至少 5 个才评估；冷 P95 $(View-Ms $cold.p95)；只覆盖低负载延迟"
-    View-Scenario '长连接及连接复用业务' $reusedGrade "已确认复用 $($warm.n) 次，P95 $(View-Ms $warm.p95)；长连接中断未测试"
     View-Scenario '实时语音和视频通信' 'UNKNOWN' '缺少实时 RTT、丢包和波动观测'
     View-Scenario '在线游戏' 'UNKNOWN' '缺少游戏路径的 RTT、丢包和波动观测'
     View-Scenario '高并发网络业务' 'UNKNOWN' '未执行并发容量测试'
@@ -1504,8 +1527,13 @@ function View-Scenarios($Facts) {
     View-Scenario '长时间无人值守网络任务' $unattended "已观察 $([int]$Facts.elapsed) 秒，$($Facts.rounds.Count) 轮；需至少 60 分钟、30 轮"
 }
 
-function View-Line([string]$Text, [string]$State = 'INFO') { [pscustomobject]@{text=$Text;state=$State} }
-function View-StateLine([string]$Name, [string]$State, [string]$Value) { View-Line ('[{0}] {1} · {2}' -f $State,$Name,$Value) $State }
+function View-Line([string]$Text, [string]$State = 'INFO', [string]$Accent = '') {
+    [pscustomobject]@{text=$Text; state=$State; accent=$Accent}
+}
+function View-StateLine([string]$Name, [string]$State, [string]$Value) {
+    if ($State -eq 'INFO') { View-Line "$Name · $Value"; return }
+    View-Line "[$State] $Name · $Value" $State "[$State]"
+}
 
 function View-ModeName([string]$Mode) {
     $labels=@{quick='快速体检';ip='公网 IPv4';latency='延迟专项';monitor='稳定性监测';reuse='冷连接与复用';openai='ChatGPT / OpenAI API';'exit-ip'='固定出口验收';history='历史对比'}
@@ -1525,17 +1553,28 @@ function View-Exit($Facts) {
     @{state=$status;text="$text · $label"}
 }
 
-function View-LatencyItem([string]$Name,$Stats) {
+function View-LatencyItem([string]$Name,$Stats,$Connectivity=$Stats) {
     $x=$Stats.timing.total_ms
-    $status = if (!$Stats.requests) {'SKIP'} elseif (!$Stats.successful) {'FAIL'} elseif (!$x.n) {'UNKNOWN'} elseif ($Stats.successful -lt $Stats.requests) {'WARN'} else {'PASS'}
+    $status = if (!$Connectivity.requests) {'SKIP'} elseif (!$Connectivity.successful) {'FAIL'} elseif ($Connectivity.successful -lt $Connectivity.requests) {'WARN'} else {'PASS'}
     [pscustomobject]@{name=$Name;state=$status;p50=(View-Ms $x.median);p95=(View-Ms $x.p95);min=(View-Ms $x.min);max=(View-Ms $x.max)
-        success=(View-Pct $Stats.success_pct);requests=$Stats.requests;successful=$Stats.successful}
+        success=(View-Pct $Connectivity.success_pct);requests=$Connectivity.requests;successful=$Connectivity.successful}
+}
+
+function View-ColdPerformance($Facts) {
+    $timing=$Facts.cold_stats.timing.total_ms
+    if (!$Facts.cold_attempts.requests) { return @{state='SKIP';text='本轮未测'} }
+    if ($Facts.mixed -or $timing.n -lt 3) { return @{state='UNKNOWN';text="同路径成功计时样本不足或条件有变（$($timing.n) 个）"} }
+    if ($timing.median -ge 1200 -or $timing.p95 -ge 1500) {
+        return @{state='WARN';text='P50 或 P95 达到工具参考上界'}
+    }
+    @{state='PASS';text='P50 < 1200 ms，P95 < 1500 ms'}
 }
 
 function New-ViewModel($Run) {
     $f=View-Facts $Run
     $risk=View-Risk $f
     $scenarios=@(View-Scenarios $f)
+    $coldPerformance=View-ColdPerformance $f
     $exit=View-Exit $f
     $https=View-Endpoint $f.bench
     $chat=View-Endpoint $f.chat
@@ -1548,7 +1587,9 @@ function New-ViewModel($Run) {
     if ($shouldExit) { $core += (View-StateLine '公网 IPv4' $exit.state $exit.text) }
     $core += (View-StateLine '实际检测路径' $(if($f.attempts.Count){'INFO'}else{'UNKNOWN'}) $f.path_label)
     if ($Run.mode -in @('quick','monitor')) {
-        $latencies += (View-LatencyItem '通用 HTTPS' $f.target_stats)
+        if ($f.cold_attempts.requests) {
+            $latencies += (View-LatencyItem '冷连接连通性' $f.cold_stats $f.cold_attempts)
+        } else { $latencies += (View-LatencyItem '通用 HTTPS' $f.target_stats) }
         $results += (View-StateLine 'HTTPS' $https.state $https.text)
     }
     if ($Run.mode -eq 'quick') {
@@ -1563,7 +1604,10 @@ function New-ViewModel($Run) {
         $results += (View-StateLine '官方服务状态' $serviceState $(if(!$f.service){'本轮未测'}elseif($f.service.indicator -eq 'none'){'状态页显示正常'}else{[string]$f.service.indicator}))
     }
     if ($Run.mode -in @('latency','reuse','openai')) {
-        $latencies += (View-LatencyItem '冷连接' $f.cold_stats),(View-LatencyItem '实际复用' $f.reused_stats)
+        $latencies += (View-LatencyItem '冷连接连通性' $f.cold_stats $f.cold_attempts),(View-LatencyItem '实际复用' $f.reused_stats)
+    }
+    if ($Run.mode -in @('quick','monitor','latency','reuse','openai')) {
+        $results += (View-StateLine '冷连接性能' $coldPerformance.state $coldPerformance.text)
     }
     if ($Run.mode -eq 'ip') {
         $geo = @(View-Event $Run 'geo' | Select-Object -Last 1)
@@ -1583,7 +1627,7 @@ function New-ViewModel($Run) {
     if (!$f.attempts.Count) { $status='UNKNOWN' }
     elseif ($exit.state -eq 'FAIL' -or ($f.failed.Count -eq $f.attempts.Count) -or $https.state -eq 'FAIL' -or
         ($Run.mode -eq 'latency' -and !$f.cold_stats.successful) -or ($Run.mode -eq 'openai' -and $chat.state -eq 'FAIL' -and $api.state -eq 'FAIL')) { $status='FAIL' }
-    elseif ($Run.cancelled -or $Run.stop -or $f.failed.Count -or $f.bad_tls.Count -or $Run.path_change -or
+    elseif ($Run.cancelled -or $Run.stop -or $f.failed.Count -or $f.bad_tls.Count -or $Run.path_change -or $Run.ip_changes -or
         ($shouldExit -and $exit.state -ne 'PASS') -or ($Run.mode -eq 'quick' -and ($dnsState -ne 'PASS' -or $serviceState -ne 'PASS' -or $api.state -ne 'PASS' -or $chat.state -ne 'PASS')) -or
         ($Run.mode -eq 'openai' -and ($api.state -ne 'PASS' -or $chat.state -ne 'PASS' -or $serviceState -ne 'PASS')) -or
         ($Run.mode -eq 'reuse' -and !$f.reused_stats.successful)) { $status='WARN' }
@@ -1595,32 +1639,39 @@ function New-ViewModel($Run) {
         elseif ($Run.mode -eq 'openai' -and $chat.state -eq 'PASS' -and $api.state -eq 'PASS') { $details += 'ChatGPT 网页及无认证 API 请求已收到预期响应。' }
         else { $details += $general }
     }
-    if ($f.attempts.Count) { $details += ('{0} 次有效尝试，{1} 次连接层失败，{2} 次超时。' -f $f.attempts.Count,$f.failed.Count,$f.timeouts.Count) }
-    else { $details += '没有可用于判断的请求结果。' }
+    if (!$f.attempts.Count) { $details += '没有可用于判断的请求结果。' }
+    if ($f.latest_round.consecutive_failures -ge 2) { $details += "当前连续失败 $($f.latest_round.consecutive_failures) 轮。" }
     if ($f.path_events.Count) { $details += "当前会话记录到 $($f.path_events.Count) 次网络路径变化。" }
-    if ($shouldExit) { $assessment += "出口 $($exit.text)" }
-    if ($f.cold_stats.timing.total_ms.n -ge 3) {
-        $mid=$f.cold_stats.timing.total_ms.median
-        $coldAssessment = if ($mid -ge 1200) {'按轻量 HTTPS 参考区间，冷连接等待偏长。'}
-                          elseif ($mid -ge 600) {'按轻量 HTTPS 参考区间，冷连接等待中等。'} else {'本轮冷连接等待较低。'}
-        $assessment += $coldAssessment
+
+    if ($shouldExit) {
+        $assessment += $(if ($Run.ip_changes) {"观测到 $($Run.ip_changes) 次出口变化。"}
+            elseif ($exit.state -eq 'PASS') {'当前出口核对通过。'}
+            else {'当前出口一致性仍有异常或待确认。'})
     }
-    if ($f.reused_stats.successful) { $assessment += "已确认 $($f.reused_stats.successful) 次连接复用；连续流未验证。" }
-    elseif ($Run.mode -eq 'reuse') { $assessment += '未确认连接复用。' }
-    if ($f.latest_round.consecutive_failures -ge 2) { $assessment += "当前连续失败 $($f.latest_round.consecutive_failures) 轮。" }
-    if (!$assessment.Count) { $assessment += $general }
-    if ($f.latest_round.consecutive_failures -ge 2 -or $f.timeouts.Count -ge 2) {
-        $advice += '对照首次错误和连续故障时间，区分代理首跳、协商阶段和服务响应。'
-    } elseif ($f.bad_tls.Count) { $advice += '先核对证书、主机名和系统时间，保留证书校验。' }
-    elseif ($first.Count -and $status -eq 'FAIL') { $advice += "优先排查：$(View-ErrorText $first[0])。" }
-    if ($shouldExit -and ($exit.state -in @('WARN','FAIL') -or $Run.ip_changes)) { $advice += '检查地址差异发生时的分流策略和代理切换记录。' }
-    if ($f.cold_stats.timing.total_ms.n -ge 3 -and $f.cold_stats.timing.total_ms.median -ge 1200) { $advice += '先核对首跳与代理协商合并计时，再判断冷连接耗时。' }
-    if ($f.reused_stats.successful -ge 2) { $advice += '客户端有复用能力的请求可保持现有复用方式。' }
-    if (!$advice.Count -and $status -eq 'PASS') { $advice += '当前结果支持保持已有配置。' }
-    if (@($f.api | Where-Object { $_.success -and $_.http -eq 401 }).Count) { $advice += 'HTTP 401 已证明 API 网络可达；认证后的功能待验证。' }
+    if ($coldPerformance.state -eq 'WARN') { $assessment += '冷连接延迟偏高，短连接业务需结合冷连接指标判断。' }
+    if ($f.reused_stats.successful) { $assessment += "确认 $($f.reused_stats.successful) 次 HTTPS 请求复用。" }
+    elseif ($Run.mode -eq 'reuse') { $assessment += '本轮未确认成功复用。' }
+    if (!$assessment.Count) {
+        $assessment += $(if ($status -eq 'PASS') {'本轮完成的连通性检查通过。'} else {'结合首错、已完成项目和样本范围判断。'})
+    }
+
+    if ($f.bad_tls.Count) { $advice += '优先核对证书、主机名和系统时间，保留证书校验。' }
+    elseif ($f.latest_round.consecutive_failures -ge 2 -or $f.timeouts.Count -ge 2) {
+        $advice += '对照首错和连续故障时间，查看首跳、协商及服务响应阶段。'
+    } elseif ($first.Count -and $status -eq 'FAIL') { $advice += "优先排查：$(View-ErrorText $first[0])。" }
+    if (($shouldExit -and ($exit.state -in @('WARN','FAIL') -or $Run.ip_changes)) -or $Run.path_change) {
+        $advice += '对照发生变化的时刻核对分流和代理切换记录。'
+    }
+    if ($coldPerformance.state -eq 'WARN') {
+        $advice += '查看冷请求的首跳和代理协商合并计时，定位额外等待。'
+    } elseif (@($risk.dimensions | Where-Object { $_.key -eq 'variation' -and $_.index -gt 60 }).Count) {
+        $advice += '对照详细页相邻成功请求的计时和事件，检查同路径耗时波动。'
+    }
+    if (@($scenarios | Where-Object { $_.name -eq 'HTTPS 连接复用业务' -and $_.grade -in @('推荐','强烈推荐') }).Count) {
+        $advice += '适合复用的 HTTPS 请求可保持现有复用方式。'
+    }
     if (!$advice.Count) {
-        if ($status -eq 'PASS') { $advice += '当前结果支持保持已有配置。' }
-        else { $advice += '补足有效样本，必要时延长同路径观察时间。' }
+        $advice += $(if ($status -eq 'PASS') {'本轮已测项目支持保持当前配置。'} else {'补足有效样本，必要时延长同路径观察。'})
     }
     [pscustomobject]@{mode=$Run.mode; status=$status; core=$core; latencies=$latencies; results=$results; status_details=@($details | Select-Object -First 3)
         assessment=@($assessment | Select-Object -First 3); advice=@($advice | Select-Object -First 3); scenarios=$scenarios; risk=$risk }
@@ -1628,8 +1679,8 @@ function New-ViewModel($Run) {
 
 function Get-ViewWidth {
     try {
-        if ([Console]::IsOutputRedirected -or [Console]::WindowWidth -lt 21) { return 90 }
-        return [Math]::Min(112,[Console]::WindowWidth - 1)
+        if ([Console]::IsOutputRedirected) { return 90 }
+        return [Math]::Max(4,[Math]::Min(112,[Console]::WindowWidth - 1))
     }
     catch { 90 }
 }
@@ -1674,7 +1725,10 @@ function Split-ViewText([string]$Text, [int]$Width) {
 }
 
 function View-Color([string]$State) {
-    switch ($State) { 'PASS' {'Green'}; 'WARN' {'Yellow'}; 'FAIL' {'Red'}; 'INFO' {'Cyan'}; default {'Gray'} }
+    switch ($State) {
+        'PASS' {'Green'}; 'WARN' {'Yellow'}; 'FAIL' {'Red'}
+        'RISK_ELEVATED' {'DarkYellow'}; 'INFO' {'White'}; default {'Gray'}
+    }
 }
 
 function Use-ViewColor {
@@ -1682,14 +1736,21 @@ function Use-ViewColor {
     catch { $false }
 }
 
+function Write-ViewPart($Line, [string]$Text, [bool]$Color) {
+    $index = if ($Color -and $Line.accent) { $Text.IndexOf($Line.accent,[StringComparison]::Ordinal) } else { -1 }
+    if ($index -lt 0) { Write-Host $Text; return }
+    if ($index -gt 0) { Write-Host $Text.Substring(0,$index) -NoNewline }
+    if ($Line.state -eq 'RISK_ELEVATED' -and $Host.UI.SupportsVirtualTerminal) {
+        Write-Host ("{0}[38;2;255;160;64m{1}{0}[0m" -f [char]27,$Line.accent) -NoNewline
+    } else { Write-Host $Line.accent -ForegroundColor (View-Color $Line.state) -NoNewline }
+    Write-Host $Text.Substring($index+$Line.accent.Length)
+}
+
 function Show-ViewLines($Lines, [int]$Width = 0) {
     if ($Width -le 0) { $Width=Get-ViewWidth }
     $color=Use-ViewColor
     foreach ($line in $Lines) {
-        foreach ($part in @(Split-ViewText $line.text $Width)) {
-            if ($color) { Write-Host $part -ForegroundColor (View-Color $line.state) }
-            else { Write-Host $part }
-        }
+        foreach ($part in @(Split-ViewText $line.text $Width)) { Write-ViewPart $line $part $color }
     }
 }
 
@@ -1702,11 +1763,12 @@ function View-Pad([string]$Text, [int]$Width) { $Text+(' ' * [Math]::Max(1,$Widt
 
 function Get-ViewLatencyLines($Items, [int]$Width) {
     if (!$Items.Count) { return }
-    if ($Width -ge 75) {
-        View-Line ((View-Pad '检测项' 21) + (View-Pad 'P50' 11) + (View-Pad 'P95' 11) + (View-Pad '最小' 11) + (View-Pad '最大' 11) + '成功率')
+    if ($Width -ge 85) {
+        View-Line ((View-Pad '检测项' 26) + (View-Pad 'P50' 11) + (View-Pad 'P95' 11) + (View-Pad '最小' 11) + (View-Pad '最大' 11) + '成功率')
         foreach ($m in $Items) {
-            View-Line ((View-Pad "[$($m.state)] $($m.name)" 21) + (View-Pad $m.p50 11) + (View-Pad $m.p95 11) +
-                       (View-Pad $m.min 11) + (View-Pad $m.max 11) + $m.success) $m.state
+            $badge="[$($m.state)]"
+            View-Line ((View-Pad "$badge $($m.name)" 26) + (View-Pad $m.p50 11) + (View-Pad $m.p95 11) +
+                       (View-Pad $m.min 11) + (View-Pad $m.max 11) + $m.success) $m.state $badge
         }
     } else {
         foreach ($m in $Items) {
@@ -1716,41 +1778,61 @@ function Get-ViewLatencyLines($Items, [int]$Width) {
     }
 }
 
+function View-RiskLine([string]$Name,$Index,[string]$Band,[string]$Evidence,[string]$Scope='') {
+    $state = switch ($Band) {
+        '低风险' {'PASS'}; '较低风险' {'INFO'}; '中等风险' {'WARN'}
+        '较高风险' {'RISK_ELEVATED'}; '高风险' {'FAIL'}; default {'UNKNOWN'}
+    }
+    $badge = if ($null -eq $Index) {'[UNKNOWN]'} else {"[$Index% $Band]"}
+    $suffix=if($Scope){" · $Scope"}
+    View-Line "$badge $Name · 证据$Evidence$suffix" $state $badge
+}
+
+function View-ObservedRate([int]$Count,[int]$Total,$Rate) {
+    if (!$Total) { return 'UNKNOWN' }
+    "$Count/$Total ($($Rate.ToString('0.##',[Globalization.CultureInfo]::InvariantCulture))%)"
+}
+
 function Get-PanelLines($Model,[int]$Width=0) {
     if ($Width -le 0) { $Width=Get-ViewWidth }
-    View-Line ''
     View-Line "GPT-Network-Monitor v$script:Version · $(View-ModeName $Model.mode)"
-    View-StateLine '总体状态' $Model.status '本轮观测'
+    View-StateLine '总体状态' $Model.status '本轮检测'
     $Model.core
     Get-ViewLatencyLines $Model.latencies $Width
-    if ($Model.results.Count) { View-Line ''; $Model.results }
+    $Model.results
     View-Line ''
     View-Line 'STATUS · 状态详情'
-    foreach ($s in $Model.status_details) { View-Line ('  ' + $s) $(if($Model.status -in @('WARN','FAIL')){$Model.status}else{'INFO'}) }
+    foreach ($s in $Model.status_details) {
+        if ($s.StartsWith('首次异常')) { View-Line ('  '+$s) 'WARN' '首次异常' }
+        else { View-Line ('  '+$s) }
+    }
     View-Line 'ASSESSMENT · 综合评估'
-    foreach ($s in $Model.assessment) { View-Line ('  ' + $s) }
-    View-Line 'ADVICE · 使用建议'
-    foreach ($s in $Model.advice) { View-Line ('  ' + $s) }
-    View-Line 'SCENARIOS · 场景'
-    $preview = @($Model.scenarios | Where-Object grade -ne 'UNKNOWN' | Select-Object -First 3)
-    if (!$preview.Count) { View-Line '  UNKNOWN · 本轮证据不足' 'UNKNOWN' }
+    foreach ($s in $Model.assessment) { View-Line ('  '+$s) }
+    View-Line 'SCENARIOS · 推荐使用场景'
+    $relevant = $Model.scenarios
+    if ($Model.mode -eq 'reuse') {
+        $relevant = foreach ($name in 'HTTPS 连接复用业务','高频短连接业务','持续长连接业务','日常网页浏览') {
+            $Model.scenarios | Where-Object name -eq $name
+        }
+    }
+    $preview = @($relevant | Where-Object { $_.grade -ne 'UNKNOWN' -or $_.preview_note } | Select-Object -First 3)
+    if (!$preview.Count) { View-StateLine '推荐场景' 'UNKNOWN' '本轮证据不足' }
     foreach ($s in $preview) {
-        $scenarioState = if ($s.grade -eq '不推荐') {'FAIL'} elseif ($s.grade -eq '谨慎推荐') {'WARN'} else {'PASS'}
-        $scope = switch ($s.name) { '长连接及连接复用业务' {' · 已测复用，持续连接待验'}; 'OpenAI API 请求' {' · 认证后功能待验'}; default {''} }
-        View-StateLine $s.name $scenarioState ($s.grade + $scope)
+        $state = switch ($s.grade) { '不推荐' {'FAIL'}; '谨慎推荐' {'WARN'}; 'UNKNOWN' {'UNKNOWN'}; default {'PASS'} }
+        $value = if ($s.preview_note) { $s.preview_note } else { $s.grade }
+        View-StateLine $s.name $state $value
     }
-    View-Line 'RISK · 经验指数'
+    View-Line 'RISK · 经验风险指数'
     $r=$Model.risk
-    $riskState = if ($null -eq $r.index) {'UNKNOWN'} elseif ($r.index -le 20) {'PASS'} elseif ($r.index -le 60) {'WARN'} else {'FAIL'}
-    View-StateLine '综合风险' $riskState (View-RiskText $r.index $r.band $r.evidence)
+    View-RiskLine '综合经验指数' $r.index $r.band $r.evidence "$($r.scope)，权重覆盖 $($r.known_weight)%"
     $drivers = @($r.dimensions | Where-Object { $null -ne $_.index -and $_.index -gt 0 } | Sort-Object index -Descending | Select-Object -First 2)
-    foreach ($d in $drivers) {
-        $severity=if($d.index -le 20){'PASS'}elseif($d.index -le 60){'WARN'}else{'FAIL'}
-        View-Line "  $($d.name) $(View-RiskText $d.index $d.band $d.evidence)" $severity
-    }
-    View-Line "  本轮观测连接失败率 $(View-Pct $r.observed_failure_pct)；未来故障概率 UNKNOWN。" 'Gray'
-    View-Line ''
-    View-Line '[D] 查看详细数据    [R] 重新检测    [0] 返回主菜单'
+    foreach ($d in $drivers) { View-RiskLine $d.name $d.index $d.band $d.evidence }
+    View-Line "  观测请求失败 $(View-ObservedRate $r.observed_request_failures $r.total_attempts $r.observed_request_failure_pct) · 超时 $(View-ObservedRate $r.observed_timeouts $r.total_attempts $r.observed_timeout_pct)"
+    if ($r.unverified.Count) { View-Line "  风险待验 $($r.unverified -join '、')" }
+    View-Line "  未来故障概率 $($r.forecast)"
+    View-Line 'ADVICE · 使用建议'
+    foreach ($s in $Model.advice) { View-Line ('  '+$s) }
+    View-Line '[D] 查看详细数据   [R] 重新检测   [0] 返回主菜单'
 }
 
 function Show-Panel($Model) { Show-ViewLines @(Get-PanelLines $Model) }
@@ -1761,10 +1843,15 @@ function Show-ViewDetails($View, [switch]$All) {
     $lines = @(View-Line ''; View-Line "GPT-Network-Monitor v$script:Version · $(View-ModeName $View.model.mode) · 详细数据";
         View-Line "Run $($View.id) · 日志 $(if($View.log){$View.log}else{'UNKNOWN'})";
         View-Line "规则 $($r.version) · 有效尝试 $($r.total_attempts) · 观测 $($r.elapsed_seconds) 秒 · 已知权重 $($r.known_weight)%";
-        View-Line $r.basis;
+        View-Line "$($r.scope) · $($r.basis)";
+        View-Line "证据 $($r.evidence)：<2 样本或覆盖 <45% 为不足；≥30 次 / ≥600 秒 / ≥80% 为充分；≥10 次 / ≥60% 为一般；其他可量化证据为有限。";
+        View-Line "纳入维度 $(if($r.included.Count){$r.included -join '、'}else{'—'})";
+        View-Line "已知加权均值 $(View-Pct $r.weighted_mean) · 峰值保护下限 $(View-Pct $r.peak_floor)";
+        View-Line '冷性能参考：至少 3 个可比成功样本；P50 ≥1200 ms 或 P95 ≥1500 ms 为 WARN。';
+        View-Line "连接层失败 $(View-ObservedRate $r.observed_transport_failures $r.total_attempts $r.observed_failure_pct) · 未来故障概率 $($r.forecast)";
         foreach ($s in $View.model.scenarios) { View-Line "$($s.name) · $($s.grade) · $($s.basis)" };
         foreach ($d in $r.dimensions) {
-            View-Line "$($d.name) · $(View-RiskText $d.index $d.band $d.evidence) · 权重 $($d.weight)%";
+            View-Line "$($d.name) · $(View-RiskText $d.index $d.band $d.evidence) · 权重 $($d.weight)% · 样本 $($d.samples)";
             View-Line "  $($d.basis)。$($d.rule)" 'Gray'
         };
         foreach ($s in $View.notes) { View-Line $s.text $s.state })
@@ -1816,9 +1903,9 @@ function Show-ComparisonView($Left,$Right) {
             View-Line 'STATUS · 状态详情'; View-Line "  可配对分组 $($summary.groups.Count) 个。";
             View-Line 'ASSESSMENT · 综合评估'; foreach($note in @($summary.notes|Select-Object -First 3)){View-Line ('  '+$note) 'WARN'};
             if($summary.strict){View-Line '  可在匹配的目标和连接条件下对比。'};
+            View-Line 'SCENARIOS · 推荐使用场景'; View-StateLine '历史对照' 'SKIP' '按各批次看推荐';
+            View-Line 'RISK · 经验风险指数'; View-StateLine '历史对照' 'SKIP' '按各批次看风险';
             View-Line 'ADVICE · 使用建议'; View-Line '  比较 P50、P95 及对应的成功样本量。';
-            View-Line 'SCENARIOS · 场景'; View-Line '  SKIP · 历史批次未合并推荐。' 'SKIP';
-            View-Line 'RISK · 经验指数'; View-Line '  SKIP · 各运行保留各自的风险评估。' 'SKIP';
             View-Line '[D] 查看详细对照    [R] 刷新对照    [0] 返回主菜单')
         Show-ViewLines $lines
         do {
@@ -1886,7 +1973,7 @@ function Show-MonitorFrame($Run, $Data) {
             [Console]::SetCursorPosition(0,$region.top)
             foreach ($line in $frame) {
                 $text=$line.text + (' ' * ($fit.width - (View-TextWidth $line.text)))
-                if (Use-ViewColor) { Write-Host $text -ForegroundColor (View-Color $line.state) } else { Write-Host $text }
+                Write-ViewPart $line $text (Use-ViewColor)
             }
             return
         }
@@ -1895,7 +1982,7 @@ function Show-MonitorFrame($Run, $Data) {
     $last=@(View-RecentEvents $Run | Select-Object -Last 1)
     $line = "[$state] 第 $($Data.round) 轮 · +$([Math]::Round([double]$Data.elapsed_seconds,1)) 秒 · $($Data.outcome) · 连续失败 $($Data.consecutive_failures)"
     if ($last.Count) { $line += ' · ' + $last[0] }
-    Show-ViewLines @(View-Line $line $state)
+    Show-ViewLines @(View-Line $line $state "[$state]")
 }
 
 if (!$Library) {
