@@ -1,0 +1,50 @@
+PASS two independent IPv4 sources agree
+PASS different sources never establish one baseline
+PASS all providers unavailable preserves UNKNOWN
+PASS single provider does not imply strict verification
+PASS strict comparison rejects mismatched source
+PASS plain IPv4 rejects response junk and reserved addresses
+PASS manual local proxy overrides other settings
+PASS manual non-local address is rejected
+PASS credential-bearing proxy is not accepted
+PASS HTTPS_PROXY takes precedence without falling through
+PASS NO_PROXY suffix applies only at DNS label boundary
+PASS NO_PROXY IPv4 CIDR works without changing Windows
+PASS PAC-only configuration does not become direct
+PASS WPAD only without known manual entry is UNKNOWN
+PASS WinINET protocol map uses HTTPS entry
+PASS WinHTTP default explicit proxy is available when configured
+PASS known no-proxy state uses system route
+PASS unknown proxy context does not send direct
+PASS direct phase subtraction is correct
+PASS proxy TLS and negotiation remain combined
+PASS proxy error does not become successful HTTP
+PASS proxy DNS error
+PASS proxy and TLS timeout are not misreported as pure TLS
+PASS response timeout after successful TLS stays in response stage
+PASS DNS error
+PASS TLS certificate error
+PASS TLS handshake error
+PASS HTTP 401 result remains distinct
+PASS HTTP 403 result remains distinct
+PASS HTTP 429 result remains distinct
+PASS HTTP server error result remains distinct
+PASS configured proxy mismatch is surfaced
+PASS later connection may reopen instead of reusing
+PASS idle rate uses backward compatible units and rounds conservatively
+PASS successful warm transfer without fresh connection is reuse
+PASS first error survives a later healthy request
+PASS monitor distinguishes consecutive timeouts and recovery
+PASS missing history is usable
+PASS malformed and legacy history preserve readable records
+PASS history comparison rejects missing metadata
+PASS history parameter ordering does not alter comparability
+PASS cancelled run retains non-dispatched state
+持续检测：0 轮，出口变化 0 次，故障序列 0 次。
+故障和恢复时间为采样边界，持续流式连接未验证。
+PASS cancelled monitor writes summary without any request
+PASS secrets and addresses are redacted
+PASS CRT quoting preserves a literal trailing slash inside quotes
+PASS real curl does not retry directly after a loopback proxy failure
+PASS real local curl can be cancelled while waiting for a proxy response
+PASS 47 checks; no external requests.

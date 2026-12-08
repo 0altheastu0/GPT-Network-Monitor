@@ -1,0 +1,8 @@
+PASS Windows console cursor redraw reused the original region twice.
+PASS monitor degraded to a one-line update.
+D
+A
+D
+R
+0
+PASS actual PowerShell 5.1 Read-Host actions D,A,D,R,0; no external requests.

@@ -1,0 +1,25 @@
+PASS normal quick panel shows textual PASS and actual endpoint classes
+PASS partial success is WARN and failed connectivity is FAIL
+PASS unavailable DNS does not manufacture zero DNS answers
+PASS inconsistent exits are visible without flagging the network offline
+PASS empty evidence uses UNKNOWN and SKIP and no 0/0
+PASS all twelve scenarios exist and unsupported applications stay unknown
+PASS panel assessment log masks addresses shown in local UI
+PASS high cold delay increases evidence-based risk and changes scenario recommendation
+PASS repeated timeouts raise risk by measured sample ratio
+PASS exit changes affect the exit dimension and path changes affect the path dimension
+PASS fast reuse after slow cold starts does not imply proven continuous connections
+PASS missing evidence is not included as zero weight or treated as probability
+PASS unverified risk dimensions serialize as JSON null rather than zero or empty objects
+PASS five risk bands include each exact boundary and UNKNOWN
+PASS percentage presentation uses increments of five
+PASS Chinese columns and long targets fit multiple widths without splitting a supplementary character
+PASS no-color rendering keeps status words and avoids ANSI control sequences
+PASS unsupported monitor cursor uses one line and holds fallback
+PASS monitor panel exposes success P50 P95 elapsed and bounded recent events
+PASS D and A do not run any probe; R starts once; 0 returns
+不同条件
+PASS historical panel refresh and detail operate only on saved measurements
+PASS first error remains visible even when a later sample succeeds
+PASS a cancelled run saves transfer, diagnostic rules and final state
+PASS 23 v2.1 view checks; no external requests.
